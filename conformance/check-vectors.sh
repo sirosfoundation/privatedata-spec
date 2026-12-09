@@ -56,12 +56,13 @@ FOLD_DUPFREE='def dupfree: . as $st | reduce ($st.events // [])[] as $e
    elif $e.type=="delete_presentation" then .p-=[$e.presentationId]
    else . end) | .bad|not;'
 
-# SPEC.md Section 6: a keypair is usable when keypair.alg names a key of that algorithm
+# SPEC.md Section 6: a keypair is valid when keypair.alg names a key of that algorithm
 # (RFC 7518 Section 3.4: ES256/ES384/ES512 = EC P-256/P-384/P-521), publicKey and privateKey
 # are the same key, and privateKey.d is the private key of that public point (checked with
-# openssl from a SEC1 ECPrivateKey built from d). Prints the usable entries as {kid: alg}.
+# openssl from a SEC1 ECPrivateKey built from d). Prints the valid entries as {kid: alg}; a reader
+# signs with a valid entry only when it implements that alg.
 b64u_hex() { local s; s=$(tr '_-' '/+' <<<"$1"); while (( ${#s} % 4 )); do s+="="; done; base64 -d <<<"$s" | xxd -p | tr -d '\n'; }
-keypair_usable() { # keypair_usable <keypairs-json-array>
+keypair_valid() { # keypair_valid <keypairs-json-array>
     local out='{}' i nk e alg crv len oid x y d der pub
     nk=$(jq 'length' <<<"$1")
     for ((i=0;i<nk;i++)); do
@@ -194,8 +195,8 @@ while IFS= read -r line; do
         schema-version-event-types-001)
             jq -e "$EVENT_TYPES as \$t | ([.inputs.plaintextState.events[].type]|unique) == (\$t|sort)" <<<"$line" >/dev/null || { echo "FAIL $id: not every event type is covered"; fail=1; } ;;
         keypair-mixed-alg-001|keypair-alg-mismatch-001)
-            got=$(keypair_usable "$(jq -c '.inputs.plaintextState.S.keypairs' <<<"$line")")
-            if jq -e --argjson g "$got" '.expected.usableKeypairs==$g' <<<"$line" >/dev/null; then echo "ok   $id usable keypairs $got"; else echo "FAIL $id: usable keypairs $got != expected.usableKeypairs"; fail=1; fi ;;
+            got=$(keypair_valid "$(jq -c '.inputs.plaintextState.S.keypairs' <<<"$line")")
+            if jq -e --argjson g "$got" '.expected.validKeypairs==$g' <<<"$line" >/dev/null; then echo "ok   $id valid keypairs $got"; else echo "FAIL $id: valid keypairs $got != expected.validKeypairs"; fail=1; fi ;;
         keypair-unknown-entry-001)
             jq -e '.inputs.plaintextState==.expected.roundTripState and (.inputs.plaintextState.S.keypairs|length)>=3' <<<"$line" >/dev/null || { echo "FAIL $id: keypair entries not preserved verbatim"; fail=1; } ;;
     esac
