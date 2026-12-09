@@ -1,7 +1,7 @@
 # SIROS Wallet Private Data Blob Specification (Normative)
 
-Version: 3.0  
-Date: 2026-10-21  
+Version: 3.1  
+Date: 2026-12-09  
 Status: Normative (reference implementation aligned)
 
 ## 1. Scope and Source of Truth
@@ -428,7 +428,9 @@ Normative requirements:
 - The event types of versions 1 to 3 are `new_credential`, `delete_credential`, `new_keypair`, `delete_keypair`, `new_presentation`, `delete_presentation`, `alter_settings`, `save_credential_issuance_session` and `delete_credential_issuance_session`. Version 4 has these nine and `set_extension`. No other event type is defined.
 - Containers written before Spec 3.0 can already carry `S.extensions` or `metadata`, and `set_extension` events, under version 3. A version 4 reader reads them as version 4, and accepts a `set_extension` event that carries `schemaVersion: 3`. A writer never emits one.
 - `events` and `lastEventHash` MUST be preserved as authored unless explicitly folded/merged by event logic.
-- `S.keypairs[].keypair.privateKey` MUST contain JWK private key material for ES256 signing keys.
+- `S.keypairs[].keypair` is a holder signing key. Its `alg` MUST be present and MUST be a JWS algorithm name from the IANA "JSON Web Signature and Encryption Algorithms" registry. `publicKey` MUST be the public JWK and `privateKey` the private JWK of one key of that algorithm, with the same public part. For `ES256`, `ES384` and `ES512` that is `kty` `EC` with `crv` `P-256`, `P-384` and `P-521` respectively (RFC 7518 Section 3.4). Other algorithms use the key type their specification defines.
+- One container MAY hold keypairs of different algorithms, for example ES256 and ES384 keys side by side. The algorithm of a keypair is its `alg`. A reader MUST NOT take it from a default, from another keypair, or from the size of the key.
+- A reader MUST NOT sign with a keypair whose `alg` it does not implement or whose key does not match its `alg`, and MUST NOT sign with such a key under another algorithm. It treats the entry as one it cannot parse (preserved, below).
 - `S.credentials[]` entries MUST have the members defined in Section 6.0.
 - `S.settings.openidRefreshTokenMaxAgeInSeconds` MUST be preserved.
 - `presentations` and `credentialIssuanceSessions` MUST be preserved.
@@ -445,6 +447,7 @@ Test vectors: `schema-version-unknown-state-001`,
 `schema-version-unknown-event-version-001`,
 `schema-version-unknown-event-type-001`, `schema-version-event-missing-version-001`,
 `schema-version-event-types-001`, `keypair-unknown-entry-001`,
+`keypair-mixed-alg-001`, `keypair-alg-mismatch-001`,
 `schema-version-migrate-v3-001`, `schema-version-v3-legacy-members-001` and
 `schema-version-v3-writer-001` in
 `test-vectors/vectors.jsonl`.
@@ -799,3 +802,4 @@ All three documents are non-normative.
 - 2.6 (2026-10-20): Section 6.0 defines the `S.credentials[]` entry exactly as `wallet-frontend` stores it (`credentialId`, `instanceId` and `batchId` are numbers, `data` is the stored credential; no `id` member). The previous example and vectors used a string `id` and string `instanceId`/`batchId` and no `data`, which no implementation produced. Vectors single-credential-v3-001, multi-passkey-v3-001, the metadata vectors and the fixtures use the corrected form. Wire and container unchanged; `S.schemaVersion` remains `3`.
 - 2.7 (2026-10-20): Section 5.4.1: the private seed depends on the issuer (label `org.siros.private_seed/v2`, `info = label || lp(credentialType) || lp(issuer)`); `v1` withdrawn, it was never released. `derived-secrets.json` regenerated. `S.schemaVersion` remains `3`.
 - 3.0 (2026-10-21): `S.schemaVersion` 4 (breaking: a version 3 reader refuses a version 4 container). `set_extension`, `S.extensions` and `S.credentials[].metadata` move from version 3 to version 4, because version 3 readers crash on them or drop them. A new event type needs a new version, so a reader refuses to rewrite a version or event type it does not know. Version 3 is as `wallet-frontend` defines it. Section 6 lists the event types of each version, says that an absent `S.schemaVersion` means 1, that a reader may refuse versions 1 and 2 it cannot migrate, that `set_extension` stamped 3 is accepted, and that `S.keypairs[]` entries are preserved like credential entries. Section 6.1.3: a client without an event log still appends `set_extension` events. Vectors use real events instead of placeholders. SDKs MAY write version 4 before `wallet-frontend` implements it.
+- 3.1 (2026-12-09): Section 6: `S.keypairs[].keypair` may hold a signing key of any algorithm, not only ES256. `alg` is required and must match the key (ES384 = EC P-384), and a container may hold keypairs of different algorithms. A reader does not sign with a keypair whose `alg` it does not implement or that does not match its key. Vectors `keypair-mixed-alg-001` and `keypair-alg-mismatch-001`. Minor bump: the container, the wire format and `S.schemaVersion` (4) are unchanged, and a 3.0 reader already preserves a keypair entry it cannot parse. The ECDH P-256 key-wrapping material of Section 4 is unchanged.

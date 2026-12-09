@@ -56,6 +56,38 @@ FOLD_DUPFREE='def dupfree: . as $st | reduce ($st.events // [])[] as $e
    elif $e.type=="delete_presentation" then .p-=[$e.presentationId]
    else . end) | .bad|not;'
 
+# SPEC.md Section 6: a keypair is usable when keypair.alg names a key of that algorithm
+# (RFC 7518 Section 3.4: ES256/ES384/ES512 = EC P-256/P-384/P-521), publicKey and privateKey
+# are the same key, and privateKey.d is the private key of that public point (checked with
+# openssl from a SEC1 ECPrivateKey built from d). Prints the usable entries as {kid: alg}.
+b64u_hex() { local s; s=$(tr '_-' '/+' <<<"$1"); while (( ${#s} % 4 )); do s+="="; done; base64 -d <<<"$s" | xxd -p | tr -d '\n'; }
+keypair_usable() { # keypair_usable <keypairs-json-array>
+    local out='{}' i nk e alg crv len oid x y d der pub
+    nk=$(jq 'length' <<<"$1")
+    for ((i=0;i<nk;i++)); do
+        e=$(jq -c ".[$i]" <<<"$1")
+        jq -e 'type=="object" and (.keypair|type=="object") and (.keypair.alg|type=="string")
+            and (.keypair.publicKey|type=="object") and (.keypair.privateKey|type=="object")' <<<"$e" >/dev/null || continue
+        alg=$(jq -r .keypair.alg <<<"$e")
+        case "$alg" in
+            ES256) crv=P-256; len=32; oid=06082a8648ce3d030107 ;;
+            ES384) crv=P-384; len=48; oid=06052b81040022 ;;
+            ES512) crv=P-521; len=66; oid=06052b81040023 ;;
+            *) continue ;;
+        esac
+        jq -e --arg c "$crv" '.keypair | (.publicKey.kty=="EC" and .publicKey.crv==$c and .privateKey.kty=="EC" and .privateKey.crv==$c
+            and .publicKey.x==.privateKey.x and .publicKey.y==.privateKey.y and (.publicKey|has("d")|not) and (.privateKey.d|type=="string"))' <<<"$e" >/dev/null || continue
+        x=$(b64u_hex "$(jq -r .keypair.publicKey.x <<<"$e")"); y=$(b64u_hex "$(jq -r .keypair.publicKey.y <<<"$e")"); d=$(b64u_hex "$(jq -r .keypair.privateKey.d <<<"$e")")
+        (( ${#x} == 2*len && ${#y} == 2*len && ${#d} == 2*len )) || continue
+        local body="020101 04$(printf '%02x' $len)$d a0$(printf '%02x' $(( ${#oid}/2 )))$oid"; body=${body// /}
+        der="30$(printf '%02x' $(( ${#body}/2 )))$body"
+        pub=$(xxd -r -p <<<"$der" | openssl ec -inform DER -pubout -outform DER 2>/dev/null | xxd -p | tr -d '\n') || continue
+        [[ "$pub" == *"04$x$y" ]] || continue
+        out=$(jq -c --arg k "$(jq -r .kid <<<"$e")" --arg a "$alg" '. + {($k): $a}' <<<"$out")
+    done
+    echo "$out"
+}
+
 # evaluate_adv <case-json>: prints valid-advertisement | no-advertisement | malformed.
 evaluate_adv() {
     local c=$1
@@ -161,6 +193,9 @@ while IFS= read -r line; do
             esac ;;
         schema-version-event-types-001)
             jq -e "$EVENT_TYPES as \$t | ([.inputs.plaintextState.events[].type]|unique) == (\$t|sort)" <<<"$line" >/dev/null || { echo "FAIL $id: not every event type is covered"; fail=1; } ;;
+        keypair-mixed-alg-001|keypair-alg-mismatch-001)
+            got=$(keypair_usable "$(jq -c '.inputs.plaintextState.S.keypairs' <<<"$line")")
+            if jq -e --argjson g "$got" '.expected.usableKeypairs==$g' <<<"$line" >/dev/null; then echo "ok   $id usable keypairs $got"; else echo "FAIL $id: usable keypairs $got != expected.usableKeypairs"; fail=1; fi ;;
         keypair-unknown-entry-001)
             jq -e '.inputs.plaintextState==.expected.roundTripState and (.inputs.plaintextState.S.keypairs|length)>=3' <<<"$line" >/dev/null || { echo "FAIL $id: keypair entries not preserved verbatim"; fail=1; } ;;
     esac
